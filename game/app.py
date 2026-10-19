@@ -54,7 +54,7 @@ class SurvivalGame(arcade.Window):
         self.keys_down: set[int] = set()
         self.facing = (0, 1)
         self.views: dict[tuple[int, int], ChunkView] = {}
-        self.visible: set[tuple[int, int]] = set()
+        self.visible_chunks: set[tuple[int, int]] = set()
         self.elapsed_since_save = 0.0
         self.message = "Explore, gather resources, and build a campfire!"
         self.message_timer = 7.0
@@ -127,11 +127,11 @@ class SurvivalGame(arcade.Window):
         ry = math.ceil(self.height / (2 * CHUNK_PIXELS)) + 1
         wanted = {(x, y) for x in range(cx - rx, cx + rx + 1)
                   for y in range(cy - ry, cy + ry + 1)}
-        if wanted != self.visible:
+        if wanted != self.visible_chunks:
             for coord in list(self.views):
                 if coord not in wanted:
                     del self.views[coord]
-            self.visible = wanted
+            self.visible_chunks = wanted
         missing = sorted(wanted - self.views.keys(),
                          key=lambda p: (p[0] - cx)**2 + (p[1] - cy)**2)
         for key in missing[:budget]:
