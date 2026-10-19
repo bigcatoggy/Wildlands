@@ -14,6 +14,7 @@ from .config import (CHUNK_PIXELS, CHUNK_SIZE, PLAYER_SPEED,
 from .noise import hash01
 from .savegame import read_save, write_save
 from .world import World
+from .zoom import change_zoom, smooth_zoom
 
 
 @dataclass
@@ -45,7 +46,9 @@ class SurvivalGame(arcade.Window):
         self.needs.update((state or {}).get("needs", {}))
 
         self.textures = self._build_textures()
-        self.camera = arcade.Camera2D(position=(self.player_x, self.player_y))
+        self.camera = arcade.Camera2D(position=(self.player_x, self.player_y),
+                                      zoom=1.0)
+        self.zoom_target = 1.0
         self.ui_camera = arcade.Camera2D(position=(self.width / 2, self.height / 2))
         self.player = arcade.Sprite(self.textures["player"], scale=2,
                                     center_x=self.player_x, center_y=self.player_y)
@@ -62,7 +65,7 @@ class SurvivalGame(arcade.Window):
                                font_size=13)
         self.instructions = arcade.Text(
             "WASD move | Shift sprint | E harvest | Q eat berries | "
-            "C craft campfire (5 wood, 3 stone) | F5 save | Esc exit",
+            "C campfire | Mouse wheel zoom | R reset zoom | F5 save | Esc exit",
             14, 13, (233, 237, 225), font_size=12)
         self.status = arcade.Text("", 14, 40, (255, 237, 177), font_size=13)
         self._stream_chunks(4)
@@ -139,8 +142,9 @@ class SurvivalGame(arcade.Window):
     def _stream_chunks(self, budget: int = 2) -> None:
         cx = math.floor(self.player_x / CHUNK_PIXELS)
         cy = math.floor(self.player_y / CHUNK_PIXELS)
-        rx = math.ceil(self.width / (2 * CHUNK_PIXELS)) + 1
-        ry = math.ceil(self.height / (2 * CHUNK_PIXELS)) + 1
+        # Only stream chunks covering the actual camera view at this zoom.
+        rx = math.ceil(self.width / (2 * CHUNK_PIXELS * self.camera.zoom)) + 1
+        ry = math.ceil(self.height / (2 * CHUNK_PIXELS * self.camera.zoom)) + 1
         wanted = {(x, y) for x in range(cx - rx, cx + rx + 1)
                   for y in range(cy - ry, cy + ry + 1)}
         if wanted != self.visible_chunks:
@@ -186,6 +190,7 @@ class SurvivalGame(arcade.Window):
                 self.player_y += sy
             self.player.position = (self.player_x, self.player_y)
         self.camera.position = (round(self.player_x), round(self.player_y))
+        self.camera.zoom = smooth_zoom(self.camera.zoom, self.zoom_target, dt)
         self._stream_chunks(3)
         self.needs["hunger"] = max(0.0, self.needs["hunger"] - dt * 0.05)
         self.needs["thirst"] = max(0.0, self.needs["thirst"] - dt * 0.085)
@@ -200,7 +205,7 @@ class SurvivalGame(arcade.Window):
             f"Berries {self.inventory['berries']}  |  "
             f"Pos {math.floor(self.player_x / TILE_SIZE)},"
             f"{math.floor(self.player_y / TILE_SIZE)}  "
-            f"Chunks {len(self.views)}")
+            f"Chunks {len(self.views)}  Zoom {self.camera.zoom:.2f}x")
         self.status.text = self.message if self.message_timer > 0 else ""
 
     def _notice(self, text: str) -> None:
@@ -284,6 +289,11 @@ class SurvivalGame(arcade.Window):
         self.instructions.draw()
         self.status.draw()
 
+    def on_mouse_scroll(self, x: int, y: int,
+                        scroll_x: float, scroll_y: float) -> None:
+        # The zoom always moves towards the player at screen center.
+        self.zoom_target = change_zoom(self.zoom_target, scroll_y)
+
     def on_key_press(self, key: int, modifiers: int) -> None:
         self.keys_down.add(key)
         if key == arcade.key.E:
@@ -292,6 +302,8 @@ class SurvivalGame(arcade.Window):
             self.eat_berries()
         elif key == arcade.key.C:
             self.craft_campfire()
+        elif key == arcade.key.R:
+            self.zoom_target = 1.0
         elif key == arcade.key.F5:
             self.save()
             self._notice("World saved!")
