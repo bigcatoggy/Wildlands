@@ -79,7 +79,14 @@ class SurvivalGame(arcade.Window):
                     hash=f"wildlands_terrain_{tag}"
                 )
 
-        for name in ("tree", "berry", "rock", "campfire"):
+        for variant in range(art.TREE_VARIANTS):
+            tag = f"tree_{variant}"
+            textures[tag] = arcade.Texture(
+                art.object_image("tree", variant),
+                hash=f"wildlands_obj_{tag}"
+            )
+
+        for name in ("berry", "rock", "campfire"):
             textures[name] = arcade.Texture(
                 art.object_image(name),
                 hash=f"wildlands_obj_{name}"
@@ -112,7 +119,16 @@ class SurvivalGame(arcade.Window):
         for local_index, name in chunk.resources.items():
             tx = cx * CHUNK_SIZE + local_index % CHUNK_SIZE
             ty = cy * CHUNK_SIZE + local_index // CHUNK_SIZE
-            sprite = self._make_sprite(self.textures[name], tx, ty, offset_y=8)
+            if name == "tree":
+                variant = int(hash01(tx, ty, self.world.seed + 27182)
+                              * art.TREE_VARIANTS)
+                # 32x48 at 2x is 64x96 on screen. Offset keeps the trunk
+                # grounded at the bottom edge of the original 32px tile.
+                sprite = self._make_sprite(self.textures[f"tree_{variant}"],
+                                           tx, ty, scale=2.0, offset_y=32)
+            else:
+                sprite = self._make_sprite(self.textures[name], tx, ty,
+                                           offset_y=8)
             resources[local_index] = sprite
             objects.append(sprite)
         for tx, ty in self.world.campfires_by_chunk.get((cx, cy), ()):
