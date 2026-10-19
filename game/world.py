@@ -3,6 +3,15 @@ from dataclasses import dataclass
 from .config import CHUNK_SIZE, TILE_SIZE
 from .noise import fractal, hash01
 
+# Sparse canopy trees. Values are per suitable terrain tile before spacing.
+TREE_CHANCES = {
+    "forest": 0.095,
+    "grass": 0.036,
+    "dry_grass": 0.036,
+    "dirt": 0.036,
+}
+MAX_TREE_CHANCE = max(TREE_CHANCES.values())
+
 
 @dataclass(slots=True)
 class Chunk:
@@ -58,21 +67,42 @@ class World:
             return "forest"
         return "grass"
 
+    def _tree_has_space(self, tx: int, ty: int, roll: float) -> bool:
+        """Keep tree trunks at least two tiles apart, even across chunk borders.
+
+        Competing candidate trees are resolved from coordinate hashes; no
+        neighboring chunks must be generated, so results remain deterministic.
+        """
+        for ny in range(ty - 1, ty + 2):
+            for nx in range(tx - 1, tx + 2):
+                if nx == tx and ny == ty:
+                    continue
+                neighbor_roll = hash01(nx, ny, self.seed + 9461)
+                if neighbor_roll >= MAX_TREE_CHANCE:
+                    continue  # Avoid expensive terrain noise for most neighbors.
+                neighbor_chance = TREE_CHANCES.get(self._terrain(nx, ny), 0.0)
+                if neighbor_roll < neighbor_chance and (
+                    neighbor_roll, nx, ny
+                ) < (roll, tx, ty):
+                    return False
+        return True
+
     def _resource(self, tx: int, ty: int, terrain: str) -> str | None:
         roll = hash01(tx, ty, self.seed + 9461)
+        tree_chance = TREE_CHANCES.get(terrain, 0.0)
+        if roll < tree_chance and self._tree_has_space(tx, ty, roll):
+            return "tree"
+
+        # Preserve the original berry/rock frequencies for the terrain.
         if terrain == "forest":
-            if roll < 0.13:
-                return "tree"
-            if roll < 0.157:
+            if tree_chance <= roll < tree_chance + 0.027:
                 return "berry"
-            if roll < 0.177:
+            if tree_chance + 0.027 <= roll < tree_chance + 0.047:
                 return "rock"
         elif terrain in ("grass", "dry_grass", "dirt"):
-            if roll < 0.047:
-                return "tree"
-            if roll < 0.074:
+            if tree_chance <= roll < tree_chance + 0.027:
                 return "rock"
-            if roll < 0.094:
+            if tree_chance + 0.027 <= roll < tree_chance + 0.047:
                 return "berry"
         elif terrain in ("sand", "stone") and roll < 0.065:
             return "rock"
