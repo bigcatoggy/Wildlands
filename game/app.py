@@ -68,29 +68,29 @@ class SurvivalGame(arcade.Window):
         self._stream_chunks(4)
 
     @staticmethod
-def _build_textures() -> dict[str, arcade.Texture]:
-    textures = {}
+    def _build_textures() -> dict[str, arcade.Texture]:
+        textures = {}
 
-    for name in art.TERRAIN_COLORS:
-        for variant in range(3):
-            tag = f"{name}_{variant}"
-            textures[tag] = arcade.Texture(
-                art.terrain_image(name, variant),
-                hash=f"wildlands_terrain_{tag}"
+        for name in art.TERRAIN_COLORS:
+            for variant in range(3):
+                tag = f"{name}_{variant}"
+                textures[tag] = arcade.Texture(
+                    art.terrain_image(name, variant),
+                    hash=f"wildlands_terrain_{tag}"
+                )
+
+        for name in ("tree", "berry", "rock", "campfire"):
+            textures[name] = arcade.Texture(
+                art.object_image(name),
+                hash=f"wildlands_obj_{name}"
             )
 
-    for name in ("tree", "berry", "rock", "campfire"):
-        textures[name] = arcade.Texture(
-            art.object_image(name),
-            hash=f"wildlands_obj_{name}"
+        textures["player"] = arcade.Texture(
+            art.player_image(),
+            hash="wildlands_player"
         )
 
-    textures["player"] = arcade.Texture(
-        art.player_image(),
-        hash="wildlands_player"
-    )
-
-    return textures
+        return textures
 
     def _make_sprite(self, texture: arcade.Texture, tx: int, ty: int,
                      scale: float = 2.0, offset_y: float = 0.0) -> arcade.Sprite:
