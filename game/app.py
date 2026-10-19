@@ -129,10 +129,11 @@ class SurvivalGame(arcade.Window):
             if name == "tree":
                 variant = int(hash01(tx, ty, self.world.seed + 27182)
                               * art.TREE_VARIANTS)
-                # 32x48 at 2x is 64x96 on screen. Offset keeps the trunk
-                # grounded at the bottom edge of the original 32px tile.
+                # Tree texture 32x48 at 4x displays as 128x192 pixels.
+                # Offset keeps the sprite's bottom at the same ground position
+                # as before, preserving foot-based Y ordering.
                 sprite = self._make_sprite(self.textures[f"tree_{variant}"],
-                                           tx, ty, scale=2.0, offset_y=32)
+                                           tx, ty, scale=4.0, offset_y=80)
             else:
                 sprite = self._make_sprite(self.textures[name], tx, ty,
                                            offset_y=8)
