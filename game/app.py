@@ -12,6 +12,7 @@ from .config import (CHUNK_PIXELS, CHUNK_SIZE, PLAYER_SPEED,
                      RUN_MULTIPLIER, SAVE_INTERVAL, TILE_SIZE,
                      WINDOW_HEIGHT, WINDOW_TITLE, WINDOW_WIDTH)
 from .noise import hash01
+from .render_order import y_sort_key
 from .savegame import read_save, write_save
 from .world import World
 from .zoom import change_zoom, smooth_zoom
@@ -20,7 +21,7 @@ from .zoom import change_zoom, smooth_zoom
 @dataclass
 class ChunkView:
     ground: arcade.SpriteList
-    objects: arcade.SpriteList
+    objects: list[arcade.Sprite]
     resource_sprites: dict[int, arcade.Sprite]
 
 
@@ -52,8 +53,11 @@ class SurvivalGame(arcade.Window):
         self.ui_camera = arcade.Camera2D(position=(self.width / 2, self.height / 2))
         self.player = arcade.Sprite(self.textures["player"], scale=2,
                                     center_x=self.player_x, center_y=self.player_y)
-        self.player_sprites = arcade.SpriteList()
-        self.player_sprites.append(self.player)
+        # All interactive world objects and the player share ONE render list.
+        # This makes Y ordering correct even when objects cross chunk borders.
+        self.entities = arcade.SpriteList()
+        self.entities.append(self.player)
+        self.depth_order_dirty = True
         self.keys_down: set[int] = set()
         self.facing = (0, 1)
         self.views: dict[tuple[int, int], ChunkView] = {}
@@ -111,7 +115,7 @@ class SurvivalGame(arcade.Window):
     def _build_chunk_view(self, cx: int, cy: int) -> ChunkView:
         chunk = self.world.get_chunk(cx, cy)
         ground = arcade.SpriteList(capacity=CHUNK_SIZE ** 2)
-        objects = arcade.SpriteList(capacity=72)
+        objects: list[arcade.Sprite] = []
         resources: dict[int, arcade.Sprite] = {}
         for local_index, terrain in enumerate(chunk.tiles):
             tx = cx * CHUNK_SIZE + local_index % CHUNK_SIZE
@@ -134,9 +138,13 @@ class SurvivalGame(arcade.Window):
                                            offset_y=8)
             resources[local_index] = sprite
             objects.append(sprite)
+            self.entities.append(sprite)
         for tx, ty in self.world.campfires_by_chunk.get((cx, cy), ()):
-            objects.append(self._make_sprite(self.textures["campfire"],
-                                              tx, ty, offset_y=8))
+            sprite = self._make_sprite(self.textures["campfire"],
+                                       tx, ty, offset_y=8)
+            objects.append(sprite)
+            self.entities.append(sprite)
+        self.depth_order_dirty = True
         return ChunkView(ground, objects, resources)
 
     def _stream_chunks(self, budget: int = 2) -> None:
@@ -150,7 +158,12 @@ class SurvivalGame(arcade.Window):
         if wanted != self.visible_chunks:
             for coord in list(self.views):
                 if coord not in wanted:
-                    del self.views[coord]
+                    # Unregister offscreen objects from the shared sprite batch;
+                    # otherwise distant sprites accumulate in GPU memory.
+                    view = self.views.pop(coord)
+                    for sprite in view.objects:
+                        sprite.remove_from_sprite_lists()
+                    self.depth_order_dirty = True
             self.visible_chunks = wanted
         missing = sorted(wanted - self.views.keys(),
                          key=lambda p: (p[0] - cx)**2 + (p[1] - cy)**2)
@@ -174,6 +187,7 @@ class SurvivalGame(arcade.Window):
              int(arcade.key.A in self.keys_down or arcade.key.LEFT in self.keys_down)
         ay = int(arcade.key.W in self.keys_down or arcade.key.UP in self.keys_down) - \
              int(arcade.key.S in self.keys_down or arcade.key.DOWN in self.keys_down)
+        previous_player_y = self.player_y
         if ax or ay:
             length = math.hypot(ax, ay)
             dx, dy = ax / length, ay / length
@@ -189,6 +203,9 @@ class SurvivalGame(arcade.Window):
             if self._walkable(self.player_x, self.player_y + sy):
                 self.player_y += sy
             self.player.position = (self.player_x, self.player_y)
+        # Horizontal movement doesn't change depth; avoid sorting needlessly.
+        if self.player_y != previous_player_y:
+            self.depth_order_dirty = True
         self.camera.position = (round(self.player_x), round(self.player_y))
         self.camera.zoom = smooth_zoom(self.camera.zoom, self.zoom_target, dt)
         self._stream_chunks(3)
@@ -242,6 +259,8 @@ class SurvivalGame(arcade.Window):
             sprite = view.resource_sprites.pop(idx, None)
             if sprite:
                 sprite.remove_from_sprite_lists()
+                view.objects.remove(sprite)
+                self.depth_order_dirty = True
         self._notice(f"Collected +{gained[1]} {gained[0]}!")
 
     def eat_berries(self) -> None:
@@ -266,8 +285,11 @@ class SurvivalGame(arcade.Window):
         self.inventory["stone"] -= 3
         view = self.views.get((tx // CHUNK_SIZE, ty // CHUNK_SIZE))
         if view:
-            view.objects.append(self._make_sprite(self.textures["campfire"],
-                                                   tx, ty, offset_y=8))
+            sprite = self._make_sprite(self.textures["campfire"],
+                                       tx, ty, offset_y=8)
+            view.objects.append(sprite)
+            self.entities.append(sprite)
+            self.depth_order_dirty = True
         self._notice("Campfire built and will persist after saving!")
 
     def save(self) -> None:
@@ -278,12 +300,16 @@ class SurvivalGame(arcade.Window):
     def on_draw(self) -> None:
         self.clear()
         self.camera.use()
-        # Draw all ground first, then objects; avoids trees covering terrain holes.
+        # Ground remains below everything, independent of world Y.
         for view in self.views.values():
             view.ground.draw(pixelated=True)
-        for view in self.views.values():
-            view.objects.draw(pixelated=True)
-        self.player_sprites.draw(pixelated=True)
+        # In Arcade world coordinates, higher Y means farther 'behind'.
+        # Sort by the feet (sprite.bottom), not the sprite's center.
+        # One shared batch ensures correct order across chunk boundaries.
+        if self.depth_order_dirty:
+            self.entities.sort(key=y_sort_key, reverse=True)
+            self.depth_order_dirty = False
+        self.entities.draw(pixelated=True)
         self.ui_camera.use()
         self.hud.draw()
         self.instructions.draw()
